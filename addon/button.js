@@ -1,18 +1,45 @@
 // sfdcBody: normal Salesforce page
 // ApexCSIPage: Developer Console
-// auraLoadingBox: Lightning / Salesforce1
-// studioBody: Exoperience Builder
+// auraLoadingBox: Lightning / Salesforce1 (older Aura loader)
+// studioBody: Experience Builder
 // flowContainer: Flow Debugger
 const visualForceDomains = ["visualforce.com", "vf.force.com"];
-if (document.querySelector("body.sfdcBody, body.ApexCSIPage, #auraLoadingBox, #studioBody, #flowContainer") || visualForceDomains.filter(host => location.host.endsWith(host)).length > 0) {
-  // We are in a Salesforce org
+
+// Known Salesforce hostname suffixes used as fallback for browsers (e.g.
+// WebKit-based Orion) where DOM markers may not be present yet at CS injection
+// time. The manifest already restricts this script to these domains.
+const sfHostnameSuffixes = [
+  ".salesforce.com", ".salesforce-setup.com", ".force.com",
+  ".cloudforce.com", ".sfcrmapps.cn", ".sfcrmproducts.cn",
+  ".salesforce.mil", ".force.mil", ".cloudforce.mil", ".crmforce.mil",
+  ".builder.salesforce-experience.com",
+];
+const isSfHostname = sfHostnameSuffixes.some(s => location.hostname.endsWith(s));
+const hasSfDomMarker = !!document.querySelector("body.sfdcBody, body.ApexCSIPage, #auraLoadingBox, #studioBody, #flowContainer");
+const isVfDomain = visualForceDomains.some(host => location.host.endsWith(host));
+
+if (hasSfDomMarker || isVfDomain || isSfHostname) {
+  // We are in a Salesforce org.
+  // Use a guard flag so the button is only initialised once even if
+  // getSfHost calls back late and the fallback timer also fires.
+  let _inited = false;
+  function _doInit(resolvedHost) {
+    if (_inited) return;
+    _inited = true;
+    initButton(resolvedHost, false);
+    let script = document.createElement("script");
+    script.src = chrome.runtime.getURL("inject.js");
+    document.body.appendChild(script);
+  }
+
+  // Fallback timer: if getSfHost never calls back (can happen on WebKit-based
+  // browsers where Cookie API permissions restrict getAll), initialise using
+  // the current hostname directly so the button is never silently absent.
+  const _fallbackTimer = setTimeout(() => _doInit(location.hostname), 800);
+
   chrome.runtime.sendMessage({message: "getSfHost", url: location.href}, sfHost => {
-    if (sfHost) {
-      initButton(sfHost, false);
-      let script = document.createElement("script");
-      script.src = chrome.runtime.getURL("inject.js");
-      document.body.appendChild(script);
-    }
+    clearTimeout(_fallbackTimer);
+    _doInit(sfHost || location.hostname);
   });
 }
 
